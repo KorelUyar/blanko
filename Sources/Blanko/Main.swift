@@ -79,6 +79,7 @@ final class AppState: ObservableObject {
             return
         }
         library.noteOpened(url)
+        reader?.stop()   // the request of the PDF being left must not run on (and bill) unseen
         reader = ReaderModel(url: url, document: document)
     }
 
@@ -91,6 +92,7 @@ final class AppState: ObservableObject {
 
     func closeReader() {
         guard confirmLeaving() else { return }
+        reader?.stop()
         reader = nil
     }
 
