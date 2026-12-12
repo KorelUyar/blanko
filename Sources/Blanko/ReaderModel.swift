@@ -39,6 +39,8 @@ final class ReaderModel: ObservableObject {
     weak var canvas: CanvasView?
     private var changes: [UUID: [Change]] = [:]
     private var task: Task<Void, Never>?
+    /// Counts requests, so a stopped one that is still unwinding cannot mark a newer one as finished.
+    private var run = 0
     private var lastRequest: (text: String, wholeDocument: Bool, page: Int)?
 
     var name: String { url.lastPathComponent }
@@ -62,6 +64,8 @@ final class ReaderModel: ObservableObject {
         lastRequest = (trimmed, wholeDocument, page ?? pageIndex)
 
         let pages = wholeDocument ? Array(0..<document.pageCount) : [lastRequest!.page]
+        run += 1
+        let thisRun = run
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -107,8 +111,10 @@ final class ReaderModel: ObservableObject {
             } catch {
                 self.messages.append(Self.errorMessage(error))
             }
-            self.busy = false
-            self.status = ""
+            if self.run == thisRun {
+                self.busy = false
+                self.status = ""
+            }
             self.saveChat()
         }
     }
