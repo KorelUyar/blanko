@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="0.2.0"
+VERSION="0.2.1"
 BUILD="$(date +%Y%m%d%H%M)"
 # The classic build system, by name: with Xcode on the Mac, SwiftPM's newer one stamps the binary
 # with the SDK of the deployment target, and AppKit then treats the app like a macOS 14 app.
@@ -22,9 +22,9 @@ rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create $SLICES -output "$APP/Contents/MacOS/Blanko"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" Resources/Info.plist > "$APP/Contents/Info.plist"
 
-ICONSET="$(mktemp -d)/AppIcon.iconset"
-swift scripts/make-icon.swift "$ICONSET"
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+# App icon: AppIcon.icns (light, every macOS) + Assets.car compiled from AppIcon.icon (macOS 26 light/dark
+# look). Recompile the .car after changing the .icon: see Resources/AppIcon/README.md.
+cp Resources/AppIcon/AppIcon.icns Resources/AppIcon/Assets.car "$APP/Contents/Resources/"
 
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
