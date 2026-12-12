@@ -125,7 +125,11 @@ final class AppState: ObservableObject {
         a.addButton(withTitle: L("Cancel", "Abbrechen"))
         a.addButton(withTitle: L("Don't Save", "Nicht sichern"))
         switch a.runModal() {
-        case .alertFirstButtonReturn: return reader.save()
+        case .alertFirstButtonReturn:
+            if reader.save() { return true }
+            alert(L("The PDF could not be saved.", "Das PDF liess sich nicht sichern."),
+                  L("Try \"Save a Copy…\" to write it somewhere else.", "Versuch «Kopie sichern…», um es woanders abzulegen."))
+            return false
         case .alertThirdButtonReturn: return true
         default: return false
         }
@@ -161,7 +165,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AppState.shared.confirmLeaving() ? .terminateNow : .terminateCancel
+        if AppState.shared.reader?.saving == true {
+            // A save is still writing the file: quit once it is done, not in the middle of it.
+            quitAfterSaving()
+            return .terminateLater
+        }
+        return AppState.shared.confirmLeaving() ? .terminateNow : .terminateCancel
+    }
+
+    private func quitAfterSaving() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            // Wait for the save and for its error alert, if it shows one.
+            if AppState.shared.reader?.saving == true || NSApp.modalWindow != nil {
+                self.quitAfterSaving()
+                return
+            }
+            NSApp.reply(toApplicationShouldTerminate: AppState.shared.confirmLeaving())
+        }
     }
 }
 
