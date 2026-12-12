@@ -173,6 +173,7 @@ struct LibraryView: View {
     @State private var selection: String? = "all"
     @State private var search = ""
     @AppStorage("sortByName") private var sortByName = false
+    @AppStorage("hideAssistantHint") private var hideHint = false
 
     private var shown: [PDFItem] {
         var list = store.items
@@ -271,18 +272,24 @@ struct LibraryView: View {
                 Text(L("Looking for your PDFs…", "Suche deine PDFs…")).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if shown.isEmpty && search.isEmpty {
+            AssistantHint(prominent: true) { app.openPanel() }
+                .frame(maxWidth: 560)
+                .padding(30)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if shown.isEmpty {
             VStack(spacing: 10) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 38, weight: .light)).foregroundStyle(.tertiary)
-                Text(search.isEmpty ? L("No PDFs here yet", "Hier sind noch keine PDFs")
-                                    : L("No PDF is called that", "Kein PDF heisst so"))
-                    .font(.title3)
-                Text(L("Drop a PDF onto this window or use Open.", "Zieh ein PDF auf dieses Fenster oder nimm Öffnen."))
-                    .foregroundStyle(.secondary)
+                Text(L("No PDF is called that", "Kein PDF heisst so")).font(.title3)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
+                if selection == "all" && search.isEmpty && !hideHint {
+                    AssistantHint(prominent: false, onHide: { hideHint = true }) { app.openPanel() }
+                        .padding(.horizontal, 30)
+                        .padding(.top, 26)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 26, alignment: .top)], spacing: 30) {
                     ForEach(shown) { item in
                         PDFCard(item: item) { app.open(item.url) }
@@ -292,6 +299,64 @@ struct LibraryView: View {
                 .padding(.vertical, 26)
             }
             .background(Color(nsColor: .textBackgroundColor))
+        }
+    }
+}
+
+/// What Blanko is for, on the first screen: a solid block in the app colour (Korel Design: fill, no shadow,
+/// radius 32, one pill). Shown above the grid in "All PDFs" until hidden, and as the empty state.
+private struct AssistantHint: View {
+    let prominent: Bool
+    var onHide: (() -> Void)? = nil
+    let open: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    // The app icon's ground: #1A2B7A in light, #26358A in dark.
+    private var ground: Color {
+        scheme == .dark ? Color(red: 0x26 / 255, green: 0x35 / 255, blue: 0x8A / 255)
+                        : Color(red: 0x1A / 255, green: 0x2B / 255, blue: 0x7A / 255)
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("Drop a PDF. The assistant fills it in.", "Zieh ein PDF hierher. Der Assistent füllt es aus."))
+                    .font(.system(size: prominent ? 24 : 20, weight: .bold))
+                Text(L("It works out the tasks and writes each answer where it belongs: into fields, onto lines, an X into the right box. Every answer has an Undo.",
+                       "Er löst die Aufgaben und schreibt jede Antwort dorthin, wo sie hingehört: in Felder, auf Linien, ein X ins richtige Kästchen. Jede Antwort lässt sich rückgängig machen."))
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: open) {
+                    Text(L("Open a PDF", "PDF öffnen"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(ground)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 36)
+                        .background(Capsule().fill(.white))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
+        .padding(prominent ? 34 : 26)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 32, style: .continuous).fill(ground))
+        .overlay(alignment: .topTrailing) {
+            if let onHide {
+                Button(action: onHide) {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("Hide this", "Ausblenden"))
+                .padding(6)
+            }
         }
     }
 }
