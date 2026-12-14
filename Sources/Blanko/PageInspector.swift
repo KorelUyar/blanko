@@ -216,7 +216,7 @@ enum PageInspector {
         ctx.setFillColor(gray: 1, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: s, y: s)
-        ctx.concatenate(upright(page))
+        // PDFPage.draw turns the page by its /Rotate and moves the box origin itself.
         let hidden = page.annotations.filter { Notes.isNote($0) && $0.shouldDisplay }
         hidden.forEach { $0.shouldDisplay = false }
         page.draw(with: .cropBox, to: ctx)
@@ -300,7 +300,7 @@ enum PageInspector {
         cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
         cg.saveGState()
         cg.scaleBy(x: scale, y: scale)
-        cg.concatenate(upright(page))
+        // PDFPage.draw turns the page by its /Rotate and moves the box origin itself.
         page.draw(with: .cropBox, to: cg)
         cg.restoreGState()
         if let overlay {
