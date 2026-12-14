@@ -84,6 +84,13 @@ enum UITest {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         case "resize": if nums.count >= 2 { window.setContentSize(NSSize(width: nums[0], height: nums[1])) }
         case "shot": shot(window, to: URL(fileURLWithPath: rest))
+        // ⌘Z as a key event posted into the app's own queue: the Edit menu's key equivalent sends
+        // undo: down the responder chain, as with a person (synthetic event, not a hardware key).
+        case "cmdz": key(6, "z", flags: .command)
+        case "cmdshiftz": key(6, "Z", flags: [.command, .shift])
+        // `mark <file>`: writes the window number (the CGWindowID) so a script outside the app can
+        // take a real `screencapture -l` of the window at this moment.
+        case "mark": try? "\(window.windowNumber)\n".write(toFile: rest, atomically: true, encoding: .utf8)
         case "keysheet": AppState.shared.reader?.showKeySheet = true
         case "sheetshot": if let sheet = window.attachedSheet { shot(sheet, to: URL(fileURLWithPath: rest)) }
         case "clear": AppState.shared.reader?.clearChat()

@@ -309,13 +309,16 @@ final class CanvasView: PDFView, NSTextFieldDelegate {
 
     override func drawPagePost(_ page: PDFPage, to context: CGContext) {
         super.drawPagePost(page, to: context)
-        for case let note as NoteAnnotation in page.annotations { note.render(in: context) }
+        // On a rotated page PDFView hands this context over already turned upright (no rotation in
+        // its matrix), so notes and the selection frame are drawn in upright coordinates there.
+        let turned = PageInspector.rotation(page) != 0
+        for case let note as NoteAnnotation in page.annotations { note.render(in: context, shown: turned) }
         guard let note = selected, note.page === page else { return }
         context.saveGState()
         context.setStrokeColor(Ink.ai.withAlphaComponent(0.9).cgColor)
         context.setLineWidth(0.8)
         context.setLineDash(phase: 0, lengths: [3, 2])
-        context.stroke(note.bounds.insetBy(dx: -1, dy: -1))
+        context.stroke((turned ? Notes.uprightBounds(note) : note.bounds).insetBy(dx: -1, dy: -1))
         context.restoreGState()
     }
 
@@ -541,6 +544,9 @@ final class CanvasView: PDFView, NSTextFieldDelegate {
             recordNote(before, name: L("Write Text", "Text schreiben"))
         }
         annotationsChanged(on: e.page)
+        // Notes are drawn with the page (drawPagePost), so the page itself has to be drawn again;
+        // annotationsChanged alone left a new note invisible on a rotated page until the next redraw.
+        needsDisplay = true
         if e.note != nil || !text.isEmpty { MainActor.assumeIsolated { model?.dirty = true } }
         window?.makeFirstResponder(self)
     }
@@ -559,6 +565,7 @@ final class CanvasView: PDFView, NSTextFieldDelegate {
         field.removeFromSuperview()
         e.note?.shouldDisplay = true
         annotationsChanged(on: e.page)
+        needsDisplay = true
         window?.makeFirstResponder(self)
     }
 }

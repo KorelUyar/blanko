@@ -113,7 +113,9 @@ final class NoteAnnotation: PDFAnnotation {
         render(in: context)
     }
 
-    func render(in context: CGContext) {
+    /// `shown`: the context is already in the page's shown (upright) space, as PDFView's
+    /// drawPagePost hands it over on a rotated page; otherwise it is in PDF coordinates.
+    func render(in context: CGContext, shown: Bool = false) {
         guard shouldDisplay, let text = contents, !text.isEmpty else { return }
         let size = font?.pointSize ?? 11
         let attributed = NSAttributedString(string: text, attributes: [
@@ -127,7 +129,7 @@ final class NoteAnnotation: PDFAnnotation {
         var start = 0
         var baseline = box.maxY - Notes.padTop - Notes.font(size).ascender
         context.saveGState()
-        if let page, PageInspector.rotation(page) != 0 { context.concatenate(PageInspector.upright(page).inverted()) }
+        if !shown, let page, PageInspector.rotation(page) != 0 { context.concatenate(PageInspector.upright(page).inverted()) }
         context.textMatrix = .identity
         while start < length {
             let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, width))
