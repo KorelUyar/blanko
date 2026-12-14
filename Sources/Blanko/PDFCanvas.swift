@@ -123,7 +123,10 @@ final class CanvasView: PDFView, NSTextFieldDelegate {
     @objc func undo(_ sender: Any?) { commitEditing(); if edits.canUndo { edits.undo() } }
     @objc func redo(_ sender: Any?) { commitEditing(); if edits.canRedo { edits.redo() } }
 
-    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    // PDFView validates its own menu items in Objective-C, but the SDK does not show that method to
+    // Swift, so there is nothing to `override`: answer for undo/redo here and hand the rest to
+    // PDFView's own implementation through the runtime.
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(undo(_:)):
             item.title = edits.undoMenuItemTitle
@@ -132,7 +135,10 @@ final class CanvasView: PDFView, NSTextFieldDelegate {
             item.title = edits.redoMenuItemTitle
             return edits.canRedo && MainActor.assumeIsolated { model?.saving != true }
         default:
-            return super.validateMenuItem(item)
+            let sel = NSSelectorFromString("validateMenuItem:")
+            guard PDFView.instancesRespond(to: sel), let imp = class_getMethodImplementation(PDFView.self, sel) else { return true }
+            typealias Validate = @convention(c) (AnyObject, Selector, NSMenuItem) -> Bool
+            return unsafeBitCast(imp, to: Validate.self)(self, sel, item)
         }
     }
 
