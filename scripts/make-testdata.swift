@@ -1,4 +1,5 @@
-// Generates the two test PDFs in testdata/: a flat worksheet and a real form.
+// Generates the test PDFs in testdata/: a flat worksheet, a real form, and the worksheet stored
+// sideways with /Rotate 90 (the way scanners save a portrait page in a landscape box).
 // Run: swift scripts/make-testdata.swift testdata
 import AppKit
 import PDFKit
@@ -82,4 +83,21 @@ field("klasse", 60, 196, 220); field("geburtsjahr", 320, 196, 215)
 checkbox("schwimmen", 60, 242); checkbox("mittagessen", 60, 272)
 field("minuten", 60, 346, 120); field("hauptstadt", 60, 406, 220)
 doc.write(to: out.appendingPathComponent("form.pdf"))
+
+// Rotated: a landscape media box (842 x 595) with the worksheet drawn turned a quarter to the
+// left, and /Rotate 90 so viewers show it upright again.
+do {
+    let source = PDFDocument(data: sheet)!.page(at: 0)!
+    let data = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 842, height: 595)
+    let c = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+    c.beginPDFPage(nil)
+    // Shown clockwise by 90°, so draw counter-clockwise: upright (x, y) -> stored (842 - y, x).
+    c.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 842, ty: 0))
+    source.draw(with: .mediaBox, to: c)
+    c.endPDFPage(); c.closePDF()
+    let rotated = PDFDocument(data: data as Data)!
+    rotated.page(at: 0)!.rotation = 90
+    rotated.write(to: out.appendingPathComponent("worksheet-rotated.pdf"))
+}
 print("ok")

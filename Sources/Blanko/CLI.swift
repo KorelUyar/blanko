@@ -83,7 +83,7 @@ enum CLI {
             for i in 0..<doc.pageCount { for an in doc.page(at: i)?.annotations ?? [] { kinds[an.type ?? "?", default: 0] += 1 } }
             print("annotations: \(kinds) (read in \(String(format: "%.2f", Date().timeIntervalSince(t))) s)")
             Notes.adopt(doc)
-            doc.page(at: 0)?.addAnnotation(Notes.make(text: "Test", size: 11, x: 100, baseline: 100, wrap: nil, byAI: true))
+            doc.page(at: 0)?.addAnnotation(Notes.make(text: "Test", size: 11, x: 100, baseline: 100, wrap: nil, byAI: true, on: nil))
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("blanko-bench-\(UUID().uuidString).pdf")
             let sampleFile = FileManager.default.temporaryDirectory.appendingPathComponent("blanko-sample.txt")
             let watchdog = DispatchWorkItem {

@@ -70,7 +70,9 @@ enum Solver {
     /// Runs one turn for one page: asks the model, applies its actions, optionally lets it check the result.
     static func run(document: PDFDocument, pageIndex: Int, name: String, userText: String, history: String,
                     backend: AIBackend, model: String, doubleCheck: Bool, wholeDocument: Bool = false,
+                    whenFree: @MainActor () async -> Void = {},
                     onApplied: @MainActor () -> Void) async throws -> SolveResult {
+        await whenFree()
         guard let page = document.page(at: pageIndex) else { throw AIError.badOutput }
         let snap = PageInspector.snapshot(page, index: pageIndex)
 
@@ -86,12 +88,15 @@ enum Solver {
         let answer = try await backend.run(AIRequest(system: system, text: text,
                                                      images: [snap.cleanPNG, snap.mapPNG], schema: schema, model: model))
         try Task.checkCancellation()
+        await whenFree()
+        try Task.checkCancellation()
         var result = SolveResult(reply: (answer["reply"] as? String) ?? "", changes: [])
         apply(answer["actions"] as? [[String: Any]] ?? [], snap: snap, page: page, into: &result)
         onApplied()
 
         // Text placed by coordinates can land badly; let the model look at the page once more.
         if doubleCheck && result.written > 0 {
+            await whenFree()
             let after = PageInspector.snapshot(page, index: pageIndex)
             var check = "Document: \"\(name)\", page \(pageIndex + 1) of \(document.pageCount).\n"
             check += PageInspector.describe(after) + "\n"
@@ -103,6 +108,8 @@ enum Solver {
             """
             if let fix = try? await backend.run(AIRequest(system: system, text: check,
                                                           images: [after.cleanPNG, after.mapPNG], schema: schema, model: model)) {
+                try Task.checkCancellation()
+                await whenFree()
                 try Task.checkCancellation()
                 var second = SolveResult(reply: "", changes: [])
                 apply(fix["actions"] as? [[String: Any]] ?? [], snap: after, page: page, into: &second)
@@ -172,8 +179,8 @@ enum Solver {
                 }
                 guard x >= 0, y >= 0, x < snap.size.width, y < snap.size.height + 20 else { continue }
                 if let w = wrap { wrap = min(w, snap.size.width - x - 4) }
-                let origin = PageInspector.toPDF(x: x, y: y, page)
-                let note = Notes.make(text: text, size: size, x: origin.x, baseline: origin.y, wrap: wrap, byAI: true)
+                let origin = PageInspector.toUpright(x: x, y: y, page)
+                let note = Notes.make(text: text, size: size, x: origin.x, baseline: origin.y, wrap: wrap, byAI: true, on: page)
                 page.addAnnotation(note)
                 result.changes.append(.added(note, page))
                 result.written += 1

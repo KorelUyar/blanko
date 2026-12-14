@@ -90,6 +90,7 @@ final class ReaderModel: ObservableObject {
                                         document: self.document, pageIndex: page, name: self.name, userText: trimmed,
                                         history: history, backend: backend, model: model, doubleCheck: check,
                                         wholeDocument: pages.count > 1,
+                                        whenFree: { await self.untilSaved() },
                                         onApplied: { self.pageChanged() })
                                     self.finish(result, page: page, showPage: pages.count > 1)
                                 } catch is CancellationError {
@@ -173,7 +174,7 @@ final class ReaderModel: ObservableObject {
     }
 
     func undo(_ id: UUID) {
-        guard let list = changes[id] else { return }
+        guard !saving, let list = changes[id] else { return }
         Solver.undo(list)
         changes[id] = nil
         undoable.remove(id)
@@ -200,6 +201,15 @@ final class ReaderModel: ObservableObject {
     }
 
     // MARK: Saving
+
+    private var savedWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once no save is writing the document. PDFKit is not thread-safe: the assistant
+    /// must not read or change the pages while a background save serialises them (that crashed).
+    func untilSaved() async {
+        guard saving else { return }
+        await withCheckedContinuation { savedWaiters.append($0) }
+    }
 
     func save() -> Bool {
         canvas?.commitEditing()
@@ -240,6 +250,9 @@ final class ReaderModel: ObservableObject {
             DispatchQueue.main.async {
                 self.saving = false
                 if !result { self.dirty = true }
+                let waiters = self.savedWaiters
+                self.savedWaiters = []
+                waiters.forEach { $0.resume() }
                 done(result)
             }
         }

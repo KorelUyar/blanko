@@ -9,6 +9,9 @@ enum Entry {
         // Blanko has no window state worth restoring; this also keeps macOS from asking
         // "reopen windows?" after a crash.
         UserDefaults.standard.set(true, forKey: "ApplePersistenceIgnoreState")
+        // Claude Code can quit before it has read the request (a bad flag, a sign-in failure);
+        // writing to its closed pipe must give an error, not end Blanko with SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         ClaudeCodeBackend.prepare()
         if CLI.handle(args) { return }
         // Launch options for testing: --library-dir <dir>, --open <pdf>, --ask "<message>"

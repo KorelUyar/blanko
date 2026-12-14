@@ -2,7 +2,10 @@ import AppKit
 import PDFKit
 
 // Everything the assistant is told about one page, in "page space": PDF points with the origin at
-// the top-left corner of the visible page (x to the right, y down).
+// the top-left corner of the visible page (x to the right, y down). "Visible" includes the page's
+// /Rotate: a scan stored sideways and shown upright is described, drawn and written on upright.
+// "Upright" coordinates are the same visible page with PDF's own orientation (origin bottom-left,
+// y up); notes are laid out in them and stored back in the page's own PDF coordinates.
 
 struct FieldInfo {
     let id: String
@@ -50,29 +53,62 @@ enum PageInspector {
 
     static func box(_ page: PDFPage) -> CGRect { page.bounds(for: .cropBox) }
 
-    /// PDF coordinates (origin bottom-left of the media box) -> page space.
-    static func toPageSpace(_ r: CGRect, _ page: PDFPage) -> CGRect {
+    /// The page's rotation as 0, 90, 180 or 270 (clockwise, as viewers show it).
+    static func rotation(_ page: PDFPage) -> Int { ((page.rotation % 360) + 360) % 360 }
+
+    /// Size of the page as it is shown.
+    static func visibleSize(_ page: PDFPage) -> CGSize {
         let b = box(page)
-        return CGRect(x: r.minX - b.minX, y: b.maxY - r.maxY, width: r.width, height: r.height)
+        return rotation(page) % 180 == 0 ? b.size : CGSize(width: b.height, height: b.width)
     }
 
-    static func toPDF(x: CGFloat, y: CGFloat, _ page: PDFPage) -> CGPoint {
+    /// The page's PDF coordinates -> upright coordinates (visible page, origin bottom-left, y up).
+    static func upright(_ page: PDFPage) -> CGAffineTransform {
         let b = box(page)
-        return CGPoint(x: x + b.minX, y: b.maxY - y)
+        let w = b.width, h = b.height
+        let turn: CGAffineTransform
+        switch rotation(page) {
+        case 90: turn = CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: w)
+        case 180: turn = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)
+        case 270: turn = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0)
+        default: turn = .identity
+        }
+        return CGAffineTransform(translationX: -b.minX, y: -b.minY).concatenating(turn)
+    }
+
+    static func uprightRect(_ r: CGRect, _ page: PDFPage) -> CGRect { r.applying(upright(page)).standardized }
+    static func fromUpright(_ r: CGRect, _ page: PDFPage) -> CGRect { r.applying(upright(page).inverted()).standardized }
+    static func uprightPoint(_ p: CGPoint, _ page: PDFPage) -> CGPoint { p.applying(upright(page)) }
+    static func fromUpright(_ p: CGPoint, _ page: PDFPage) -> CGPoint { p.applying(upright(page).inverted()) }
+
+    /// PDF coordinates -> page space.
+    static func toPageSpace(_ r: CGRect, _ page: PDFPage) -> CGRect {
+        let u = uprightRect(r, page)
+        return CGRect(x: u.minX, y: visibleSize(page).height - u.maxY, width: u.width, height: u.height)
+    }
+
+    /// Page space -> upright coordinates.
+    static func toUpright(x: CGFloat, y: CGFloat, _ page: PDFPage) -> CGPoint {
+        CGPoint(x: x, y: visibleSize(page).height - y)
+    }
+
+    /// Page space -> the page's PDF coordinates.
+    static func toPDF(x: CGFloat, y: CGFloat, _ page: PDFPage) -> CGPoint {
+        fromUpright(toUpright(x: x, y: y, page), page)
     }
 
     // MARK: Snapshot
 
     static func snapshot(_ page: PDFPage, index: Int) -> PageSnapshot {
-        let b = box(page)
+        let size = visibleSize(page)
         let fields = self.fields(page)
         let lines = self.lines(page)
         let notes = self.notes(page)
         let rules = self.rules(page, lines: lines)
-        let scale = min(2.6, 1568 / max(b.width, b.height))
+        let scale = min(2.6, 1568 / max(size.width, size.height))
         let clean = render(page, scale: scale, overlay: nil)
-        let map = render(page, scale: scale) { drawMap(b.size, fields: fields, rules: rules) }
-        return PageSnapshot(pageIndex: index, size: b.size, fields: fields, lines: lines,
+        let map = render(page, scale: scale) { drawMap(size, fields: fields, rules: rules) }
+        return PageSnapshot(pageIndex: index, size: size, fields: fields, lines: lines,
                             rules: rules, notes: notes, cleanPNG: clean, mapPNG: map)
     }
 
@@ -170,7 +206,7 @@ enum PageInspector {
 
     /// Thin horizontal lines drawn on the page, found in a greyscale rendering.
     private static func drawnRules(_ page: PDFPage) -> [RuleInfo] {
-        let b = box(page)
+        let b = visibleSize(page)
         let s: CGFloat = 2
         let w = Int(b.width * s), h = Int(b.height * s)
         guard w > 0, h > 0, w < 8000, h < 12000,
@@ -180,7 +216,7 @@ enum PageInspector {
         ctx.setFillColor(gray: 1, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: s, y: s)
-        ctx.translateBy(x: -b.minX, y: -b.minY)
+        ctx.concatenate(upright(page))
         let hidden = page.annotations.filter { Notes.isNote($0) && $0.shouldDisplay }
         hidden.forEach { $0.shouldDisplay = false }
         page.draw(with: .cropBox, to: ctx)
@@ -253,7 +289,7 @@ enum PageInspector {
 
     /// Renders the page; `overlay` draws in page space (y down) on top of it.
     static func render(_ page: PDFPage, scale: CGFloat, overlay: (() -> Void)?) -> Data {
-        let b = box(page)
+        let b = visibleSize(page)
         let w = max(1, Int(b.width * scale)), h = max(1, Int(b.height * scale))
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -264,7 +300,7 @@ enum PageInspector {
         cg.fill(CGRect(x: 0, y: 0, width: w, height: h))
         cg.saveGState()
         cg.scaleBy(x: scale, y: scale)
-        cg.translateBy(x: -b.minX, y: -b.minY)
+        cg.concatenate(upright(page))
         page.draw(with: .cropBox, to: cg)
         cg.restoreGState()
         if let overlay {

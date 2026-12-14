@@ -26,7 +26,8 @@ enum Notes {
             .max() ?? 0
     }
 
-    /// Box for `text` whose first line starts at `x` and sits on `baseline` (PDF coordinates).
+    /// Box for `text` whose first line starts at `x` and sits on `baseline` (upright coordinates of
+    /// the page; the same as PDF coordinates on a page without rotation).
     static func bounds(text: String, size: CGFloat, x: CGFloat, baseline: CGFloat, wrap: CGFloat?) -> CGRect {
         let f = font(size)
         let width: CGFloat
@@ -51,9 +52,11 @@ enum Notes {
         return CGRect(x: x - padLeft, y: top - height, width: width, height: height)
     }
 
-    static func make(text: String, size: CGFloat, x: CGFloat, baseline: CGFloat, wrap: CGFloat?, byAI: Bool) -> PDFAnnotation {
-        let a = NoteAnnotation(bounds: bounds(text: text, size: size, x: x, baseline: baseline, wrap: wrap),
-                               forType: .freeText, withProperties: nil)
+    /// A note whose first line starts at `x` on `baseline`, in upright coordinates of `page`.
+    static func make(text: String, size: CGFloat, x: CGFloat, baseline: CGFloat, wrap: CGFloat?, byAI: Bool, on page: PDFPage?) -> PDFAnnotation {
+        var box = bounds(text: text, size: size, x: x, baseline: baseline, wrap: wrap)
+        if let page { box = PageInspector.fromUpright(box, page) }
+        let a = NoteAnnotation(bounds: box, forType: .freeText, withProperties: nil)
         style(a, text: text, size: size, byAI: byAI)
         return a
     }
@@ -79,10 +82,22 @@ enum Notes {
         return parts.count > 1 ? CGFloat(Double(parts[1]) ?? 11) : 11
     }
 
-    /// Where the first baseline of an existing note is (PDF coordinates).
+    /// The note's box in upright coordinates of its page.
+    static func uprightBounds(_ a: PDFAnnotation) -> CGRect {
+        guard let page = a.page else { return a.bounds }
+        return PageInspector.uprightRect(a.bounds, page)
+    }
+
+    /// Where the first baseline of an existing note is (upright coordinates).
     static func origin(of a: PDFAnnotation) -> (x: CGFloat, baseline: CGFloat, size: CGFloat) {
         let size = a.font?.pointSize ?? 11
-        return (a.bounds.minX + padLeft, a.bounds.maxY - padTop - font(size).ascender, size)
+        let b = uprightBounds(a)
+        return (b.minX + padLeft, b.maxY - padTop - font(size).ascender, size)
+    }
+
+    /// Sets a note's box given in upright coordinates.
+    static func setBounds(_ a: PDFAnnotation, _ upright: CGRect, on page: PDFPage?) {
+        a.bounds = page.map { PageInspector.fromUpright(upright, $0) } ?? upright
     }
 }
 
@@ -105,16 +120,19 @@ final class NoteAnnotation: PDFAnnotation {
             .font: font ?? Notes.font(size), .foregroundColor: fontColor ?? Ink.user,
         ])
         let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-        let width = Double(max(bounds.width - 2 * Notes.padLeft, 10))
+        // On a rotated page the text is laid out upright, as the page is shown.
+        let box = Notes.uprightBounds(self)
+        let width = Double(max(box.width - 2 * Notes.padLeft, 10))
         let length = attributed.length
         var start = 0
-        var baseline = bounds.maxY - Notes.padTop - Notes.font(size).ascender
+        var baseline = box.maxY - Notes.padTop - Notes.font(size).ascender
         context.saveGState()
+        if let page, PageInspector.rotation(page) != 0 { context.concatenate(PageInspector.upright(page).inverted()) }
         context.textMatrix = .identity
         while start < length {
             let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, width))
             let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
-            context.textPosition = CGPoint(x: bounds.minX + Notes.padLeft, y: baseline)
+            context.textPosition = CGPoint(x: box.minX + Notes.padLeft, y: baseline)
             CTLineDraw(line, context)
             start += count
             baseline -= size * Notes.lineSpacing

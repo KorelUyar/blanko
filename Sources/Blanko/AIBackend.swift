@@ -396,7 +396,9 @@ struct ClaudeCodeBackend: AIBackend {
                             errBox.data = stderr.fileHandleForReading.readDataToEndOfFile()
                             errDone.signal()
                         }
-                        stdin.fileHandleForWriting.write(input)
+                        // Throws (EPIPE) instead of raising when Claude Code is already gone; what it
+                        // said on its way out is then in the error stream.
+                        try? stdin.fileHandleForWriting.write(contentsOf: input)
                         try? stdin.fileHandleForWriting.close()
                         let data = stdout.fileHandleForReading.readDataToEndOfFile()
                         errDone.wait()
@@ -404,7 +406,7 @@ struct ClaudeCodeBackend: AIBackend {
                         process.waitUntilExit()
                         if data.isEmpty {
                             let text = String(data: err, encoding: .utf8) ?? ""
-                            cont.resume(throwing: AIError.failed("Claude Code: " + (text.isEmpty ? "no output" : String(text.prefix(400)))))
+                            cont.resume(throwing: AIError.failed("Claude Code: " + Self.readable(text)))
                         } else {
                             cont.resume(returning: data)
                         }
@@ -425,10 +427,10 @@ struct ClaudeCodeBackend: AIBackend {
             .first { $0["type"] as? String == "result" }
         guard let json = result else {
             let last = lines.last.map { String(decoding: $0, as: UTF8.self) } ?? ""
-            throw AIError.failed("Claude Code: " + String(last.prefix(400)))
+            throw AIError.failed("Claude Code: " + Self.readable(last))
         }
         if json["is_error"] as? Bool == true {
-            throw AIError.failed("Claude Code: " + String(((json["result"] as? String) ?? "error").prefix(400)))
+            throw AIError.failed("Claude Code: " + Self.readable((json["result"] as? String) ?? ""))
         }
         if let object = json["structured_output"] as? [String: Any] { return object }
         if let text = json["result"] as? String,
@@ -436,6 +438,34 @@ struct ClaudeCodeBackend: AIBackend {
             return object
         }
         throw AIError.badOutput
+    }
+}
+
+extension ClaudeCodeBackend {
+    /// What Claude Code said, as a sentence for the chat: the message inside a JSON answer
+    /// (`{"type":"error","error":{"message":…}}`, a result line, an API error echoed in the text),
+    /// never the raw JSON itself.
+    static func readable(_ raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return L("it stopped without an answer.", "es hat ohne Antwort aufgehört.") }
+        func message(in object: Any) -> String? {
+            guard let o = object as? [String: Any] else { return nil }
+            if let e = o["error"], let m = message(in: e) { return m }
+            if let e = o["error"] as? String, !e.isEmpty { return e }
+            for key in ["message", "result", "detail"] {
+                if let m = o[key] as? String, !m.isEmpty { return readable(m) }
+            }
+            return nil
+        }
+        // A JSON object on its own, or one embedded after a prefix ("API Error: 400 {...}").
+        if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+           let object = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) {
+            let prefix = text[..<start].trimmingCharacters(in: .whitespacesAndNewlines)
+            if let m = message(in: object) { return prefix.isEmpty ? m : "\(prefix) \(m)" }
+            if prefix.isEmpty { return L("it stopped without a readable answer.", "es hat ohne lesbare Antwort aufgehört.") }
+            return prefix
+        }
+        return String(text.prefix(400))
     }
 }
 
